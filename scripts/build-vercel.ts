@@ -14,7 +14,7 @@ await build({
 const json = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2));
 json(`${fn}/package.json`, { type: "module" });
 // Keep this region next to the database's.
-json(`${fn}/.vc-config.json`, { runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 30, regions: ["sin1"] });
+json(`${fn}/.vc-config.json`, { runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 30, regions: ["iad1"] });
 json(`${out}/config.json`, {
   version: 3,
   routes: [
