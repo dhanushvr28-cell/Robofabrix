@@ -2,6 +2,7 @@
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "../scripts/_db.ts";
 import { readModel, writeModel } from "../src/shared/model-file.ts";
@@ -254,6 +255,8 @@ describe("13 and 15. Banner designs", () => {
     const bad: [string, BlobPart][] = [["page", "<script>alert(1)</script>".repeat(4)], ["raw STEP file", step], ["picture", PNG], ["cut short", good().slice(0, -4)], ["extra bytes", new Uint8Array([...good(), 0, 0, 0, 0])], ["corner that doesn't exist", changed((v) => v.setUint32(v.byteLength - 4, 9, true))],
       ["impossible count", changed((v) => v.setUint32(24, 0xffffffff, true))], ["impossible size", changed((v) => v.setFloat32(8, NaN, true))], ["no parts", changed((v) => v.setUint32(4, 0, true))]];
     for (const [what, b] of bad) expect((await post(b)).status, what).toBe(415);
+    expect((await post(gzipSync(new Uint8Array(200 * 1024 * 1024)))).status, "zip bomb").toBe(415);
+    const zipped = await post(gzipSync(good())); expect(zipped.status, "zipped design").toBe(201); await admin.req("DELETE", `/api/admin/banners/${zipped.json.id}`);
     expect((await post(null)).status).toBe(400);
     expect((await post(new Uint8Array(12.5 * 1024 * 1024))).status).toBe(413);
     expect((await post(good(), admin, { model_key: "banners/x" })).status).toBe(400); expect((await post(good(), admin, { title: "" })).status).toBe(400); expect((await post(good(), admin, { product_id: "1 or 1=1" })).status).toBe(400);

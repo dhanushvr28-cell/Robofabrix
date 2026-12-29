@@ -1,4 +1,4 @@
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
 import { MODEL_LIMIT, readModel } from "../../shared/model-file.ts";
 import { audit, f, fail, idParam, route, upload } from "../core.ts";
@@ -15,8 +15,13 @@ route("get", "/admin/banners", "admin", async (c) => c.json({ most: MOST, items:
   left join products p on p.id = b.product_id left join users u on u.id = b.created_by order by b.id desc` }));
 
 route("post", "/admin/banners", "admin", async (c) => {
-  const { data, bytes } = await upload(c, z.strictObject({ title: f.req(80), text: f.text(240).default(""), product_id: z.string().regex(/^\d{0,12}$/).default("") }), "model", MODEL_LIMIT.bytes, "This design is too large. Leave out small parts and export it again."), sql = c.get("sql");
-  if (!bytes) fail(400, "Choose a STEP file.");
+  const { data, bytes: sent } = await upload(c, z.strictObject({ title: f.req(80), text: f.text(240).default(""), product_id: z.string().regex(/^\d{0,12}$/).default("") }), "model", MODEL_LIMIT.bytes, "This design is too large. Leave out small parts and export it again."), sql = c.get("sql");
+  if (!sent) fail(400, "Choose a STEP file.");
+  // Browsers send it zipped. The limit stops a small file that unzips into a huge one.
+  let bytes = sent;
+  if (sent[0] === 0x1f && sent[1] === 0x8b) {
+    try { bytes = new Uint8Array(gunzipSync(sent, { maxOutputLength: MODEL_LIMIT.bytes })); } catch { fail(415, "That isn't a design made from a STEP file."); }
+  }
   // Every byte has to fit the format, so nothing but a drawable model can be stored.
   if (!readModel(bytes.buffer)) fail(415, "That isn't a design made from a STEP file.");
   const [n] = await sql`select count(*)::int as posted from banners`;

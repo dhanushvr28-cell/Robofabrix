@@ -29,7 +29,10 @@ function PostDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       <Form action="Post design" onCancel={onClose} onSubmit={async () => {
         if (state === "reading") throw new Error("Wait for the design to finish opening.");
         if (!model) throw new Error("Choose a STEP file first.");
-        const fd = new FormData(); fd.append("title", f.title); fd.append("text", f.text); fd.append("product_id", part ? String(part.id) : ""); fd.append("model", new Blob([writeModel(model)]));
+        const fd = new FormData(); fd.append("title", f.title); fd.append("text", f.text); fd.append("product_id", part ? String(part.id) : ""); // Zipped first, because Vercel refuses uploads over 4.5 MB.
+        const zipped = await new Response(new Blob([writeModel(model)]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+        if (zipped.size > 4_000_000) throw new Error("This design is too large. Leave out small parts and export it again.");
+        fd.append("model", zipped);
         await call("POST", "/admin/banners", fd); toast("Design posted"); onDone(); onClose();
       }}>
         <Field label="STEP file" hint="A .step or .stp file, up to 60 MB. It opens on this computer and isn't uploaded. Shoppers get a view-only copy." wide>{(id) => <input id={id} type="file" accept=".step,.stp,.STEP,.STP" onChange={(e) => void open(e.target.files?.[0])} />}</Field>

@@ -30,10 +30,9 @@ npm run seed -- --demo
 
 1. **Project.** In Vercel, import this GitHub repository. `vercel.json` already holds the build settings.
 2. **Database.** In the project, open Storage and create a Neon Postgres database in Washington, D.C. (iad1), the region the site runs in, and connect it to the project. That adds `DATABASE_URL` for you.
-3. **Setting.** Under Environment Variables, add `VERCEL_SUPPORT_LARGE_REQUEST_BODY` with the value `1`, so banner designs over 4.5 MB can be posted.
-4. **Publish.** Redeploy. Each live deployment brings the tables up to date first. The first one also makes the admin account and prints a temporary password in the build log.
-5. **Admin.** Sign in at `/staff` with that password and choose your own straight away. The account is `robofabrix@gmail.com` unless you set `ADMIN_EMAIL` before the first deployment. If you're ever locked out, put the database address in `.dev.vars` and run `npm run create-admin -- robofabrix@gmail.com "Your name"`.
-6. **Company details.** Open Settings and fill in your address, phone and GSTIN. They appear on every bill.
+3. **Publish.** Redeploy. Each live deployment brings the tables up to date first. The first one also makes the admin account and prints a temporary password in the build log.
+4. **Admin.** Sign in at `/staff` with that password and choose your own straight away. The account is `robofabrix@gmail.com` unless you set `ADMIN_EMAIL` before the first deployment. If you're ever locked out, put the database address in `.dev.vars` and run `npm run create-admin -- robofabrix@gmail.com "Your name"`.
+5. **Company details.** Open Settings and fill in your address, phone and GSTIN. They appear on every bill.
 
 After that, each push to `main` publishes the site. Optional settings: `SAMPLE_CATALOGUE=1` adds the sample products to an empty shop, and `APP_URL` sets the address used in emails if it differs from the project's main domain.
 
