@@ -152,7 +152,7 @@ describe("8. Session hijacking", () => {
     expect((await sql`select 1 from sessions where token_hash = ${sha256(token)}`).length).toBe(1);
   });
   it("uses a Secure, host-locked cookie on HTTPS", async () => {
-    const env = { HYPERDRIVE: { connectionString: readFileSync(".dev.vars", "utf8").match(/DATABASE_URL="([^"]+)"/)![1] }, APP_URL: "https://shop.test" } as never;
+    const env = { DATABASE_URL: readFileSync(".dev.vars", "utf8").match(/DATABASE_URL="([^"]+)"/)![1], APP_URL: "https://shop.test" } as never;
     const r = await worker.fetch(new Request("https://shop.test/api/auth/login", { method: "POST", headers: { origin: "https://shop.test", "content-type": "application/json" }, body: JSON.stringify({ email: mail("shopper"), password: PW }) }) as never, env, { waitUntil() {}, passThroughOnException() {} } as never);
     expect(r.headers.get("set-cookie")).toMatch(/^__Host-rf_session=.*Path=\/.*HttpOnly.*Secure/i);
   });
@@ -176,11 +176,11 @@ describe("8. Session hijacking", () => {
 describe("9. Exposed API keys", () => {
   it("ships no secret in the web files or the code", () => {
     const secret = /rzp_(live|test)_\w{8}|\bre_[A-Za-z0-9]{12}|sk_(live|test)_|AKIA[0-9A-Z]{16}|-----BEGIN|postgres(ql)?:\/\/[^\s"']+:[^\s"']+@/;
-    for (const f of [...files("dist"), ...files("src"), "wrangler.jsonc"].filter((f) => /\.(js|css|html|tsx?|jsonc)$/.test(f))) expect(readFileSync(f, "utf8").match(secret)?.[0], f).toBeUndefined();
+    for (const f of [...files("dist"), ...files("src"), "vercel.json"].filter((f) => /\.(js|css|html|tsx?|json)$/.test(f))) expect(readFileSync(f, "utf8").match(secret)?.[0], f).toBeUndefined();
     expect(readFileSync(".gitignore", "utf8")).toContain(".dev.vars");
   });
   it("serves no private file or map", async () => {
-    for (const p of ["/.dev.vars", "/.env", "/wrangler.jsonc", "/.git/config", "/package.json", "/db/001_init.sql"]) expect((await anon.req("GET", p)).text, p).toContain("<!doctype html>");
+    for (const p of ["/.dev.vars", "/.env", "/vercel.json", "/.git/config", "/package.json", "/db/001_init.sql"]) expect((await anon.req("GET", p)).text, p).toContain("<!doctype html>");
     for (const p of ["/shop", "/admin", "/staff"]) expect((await anon.req("HEAD", p)).status, p).toBe(200); // search engines and link previews
     expect(files("dist").filter((f) => f.endsWith(".map"))).toEqual([]);
     expect(Object.keys((await anon.req("GET", "/api/config")).json).join()).not.toMatch(/secret|key|token/);
@@ -240,9 +240,8 @@ describe("13 and 15. Storage and file uploads", () => {
     const r = await send(PNG, "../../evil.html", "text/html"); expect(r.json.image_key).toMatch(/^products\/[0-9a-f-]{36}\.png$/);
     const g = await anon.req("GET", `/media/${r.json.image_key}`); expect(g.status).toBe(200); expect(g.headers.get("content-type")).toBe("image/png"); expect(g.headers.get("x-content-type-options")).toBe("nosniff"); expect(g.headers.get("content-security-policy")).toContain("sandbox");
   });
-  it("lets nobody list or wander through the bucket", async () => {
+  it("lets nobody list or wander through the stored files", async () => {
     for (const p of ["/media/", "/media/products/", "/media/products/..%2f..%2fsecret", "/media/private/a.png", "/media/products/a.png"]) expect((await anon.req("GET", p)).status, p).toBe(404);
-    expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/"public"\s*:\s*true/);
   });
 });
 

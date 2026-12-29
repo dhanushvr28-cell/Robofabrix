@@ -1,6 +1,6 @@
 # Robofabrix
 
-Online shop for robot chassis, wheels and BO motors, with inventory and an admin panel. TypeScript and React in the browser, a Cloudflare Worker for the API, PostgreSQL for the data, and a private Cloudflare R2 bucket for product photos.
+Online shop for robot chassis, wheels and BO motors, with inventory and an admin panel. TypeScript and React in the browser, a Vercel Function for the API, and PostgreSQL for the data and product photos.
 
 ## The three logins
 
@@ -24,39 +24,20 @@ npm run migrate
 npm run seed -- --demo
 ```
 
-4. Tell the Worker where the database is, then start it.
+4. Run `npm run dev` and open http://localhost:8787. Test logins are in `.demo-logins.txt`.
 
-   Windows PowerShell:
-   ```
-   $env:CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="postgres://USER:PASSWORD@localhost:5432/robofabrix"
-   npm run dev
-   ```
-   Mac or Linux:
-   ```
-   export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="postgres://USER:PASSWORD@localhost:5432/robofabrix"
-   npm run dev
-   ```
-5. Open http://localhost:8787. Test logins are in `.demo-logins.txt`.
+## Put it live on Vercel
 
-## Put it live on Cloudflare
+1. **Project.** In Vercel, import this GitHub repository. `vercel.json` already holds the build settings.
+2. **Database.** In the project, open Storage and create a Neon Postgres database in Singapore, the region the site runs in. Connect it to Production only. That adds `DATABASE_URL` for you.
+3. **Setting.** Under Environment Variables, add `VERCEL_SUPPORT_LARGE_REQUEST_BODY` with the value `1`, so banner designs over 4.5 MB can be posted.
+4. **Publish.** Redeploy. Each live deployment brings the tables up to date first. The first one also makes the admin account and prints a temporary password in the build log.
+5. **Admin.** Sign in at `/staff` with that password and choose your own straight away. The account is `robofabrix@gmail.com` unless you set `ADMIN_EMAIL` before the first deployment. If you're ever locked out, put the database address in `.dev.vars` and run `npm run create-admin -- robofabrix@gmail.com "Your name"`.
+6. **Company details.** Open Settings and fill in your address, phone and GSTIN. They appear on every bill.
 
-Cloudflare doesn't host PostgreSQL itself, so the database lives with a provider such as Neon or Supabase, and Cloudflare Hyperdrive connects to it.
+After that, each push to `main` publishes the site. Optional settings: `SAMPLE_CATALOGUE=1` adds the sample products to an empty shop, and `APP_URL` sets the address used in emails if it differs from the project's main domain.
 
-1. **Database.** Create a PostgreSQL database with a provider. Pick a region near your customers. Copy its connection address.
-2. **Tables.** Put that address in `.dev.vars` as `DATABASE_URL`, then run `npm install` and `npm run migrate`. For the sample catalogue, also run `npm run seed`. Don't use `--demo` on the live database.
-3. **Cloudflare.** Run these, and paste the id from the second command into `wrangler.jsonc`:
-   ```
-   npx wrangler login
-   npx wrangler hyperdrive create robofabrix-db --caching-disabled --connection-string="YOUR DATABASE ADDRESS"
-   npx wrangler r2 bucket create robofabrix-media
-   ```
-   Keep caching off. With it on, stock and sign-ins can be up to a minute out of date.
-4. **Address.** In `wrangler.jsonc`, set `APP_URL` to your site's address, for example `https://robofabrix.com`. No slash at the end.
-5. **Admin.** Run `npm run create-admin -- robofabrix@gmail.com "Your name"`. It prints a temporary password once. You choose your own at first sign-in. Run it again if you ever get locked out.
-6. **Publish.** Run `npm run deploy`. It stops and tells you what to fix if the id from step 3 or the address from step 4 isn't filled in. Add your domain in the Cloudflare dashboard under the Worker's settings.
-7. **Company details.** Sign in at `/staff`, open Settings, and fill in your address, phone and GSTIN. They appear on every bill.
-
-Use the Workers Paid plan. Checking a password securely takes more processing time than the free plan allows for one request.
+If you move the database to another region, change `regions` in `scripts/build-vercel.ts` to match.
 
 ## Banner designs
 
@@ -71,16 +52,14 @@ The box at the top of the home page shows your newest designs, turning at the sa
 - The STEP file is opened in your browser and is never uploaded. The site stores a view-only copy of the outside shape. Anyone who can see the page could save that copy, so don't post a shape that must stay secret.
 - Only the admin can post or remove. Employees can't.
 
-**Updating a site that's already running:** run `npm install`, `npm run migrate` (it adds one table and changes nothing else), then `npm run deploy`.
-
 ## Optional services
 
-Add these as secrets, never in a file you share: `npx wrangler secret put NAME`.
+Add these in Vercel under Environment Variables, never in a file you share, then redeploy.
 
 | Turns on | Secrets |
 |---|---|
 | Online payment (Razorpay) | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` |
-| "Forgot password" emails (Resend) | `RESEND_API_KEY`, and set `MAIL_FROM` in `wrangler.jsonc` to an address on a domain you've verified |
+| "Forgot password" emails (Resend) | `RESEND_API_KEY`, and set `MAIL_FROM` to an address on a domain you've verified |
 
 In Razorpay, add a webhook for `payment.captured` to `https://YOUR-SITE/api/webhooks/razorpay`, using the same secret. Make a small real payment before you announce it. Without Razorpay, customers pay by cash on delivery or bank transfer.
 
@@ -91,8 +70,7 @@ In Razorpay, add a webhook for `payment.captured` to `https://YOUR-SITE/api/webh
 | `npm run dev` | Builds the site and runs it at localhost:8787 |
 | `npm run web` | Instant reload for design changes at localhost:5173 (keep `npm run dev` running too) |
 | `npm test` | Runs the security attacks against localhost:8787. It adds and removes its own records, so never point it at the live database. It needs `RAZORPAY_WEBHOOK_SECRET="local-test-webhook-secret"` in `.dev.vars` |
-| `npm run check-live` | Checks that `wrangler.jsonc` is filled in for the live site |
-| `npm run deploy` | Runs that check, then builds and publishes |
+| `npm run vercel-build` | What Vercel runs to publish the site |
 
 ## Logo, theme and 3D models
 
@@ -107,4 +85,4 @@ If you set up the earlier version on your computer, start again with an empty da
 
 ## Where things are
 
-`src/worker` is the API, `src/web/shop` the shop, `src/web/admin` the admin panel, `src/shared` the lists both sides use, and `db` the tables. The STEP reader is in `src/web/step`. It uses [occt-import-js](https://github.com/kovacsv/occt-import-js) and Open CASCADE, both under the LGPL 2.1 licence. Their licence texts are in `node_modules/occt-import-js/dist`.
+`src/worker` is the API, `src/server` runs it on Vercel and on your computer, `src/web/shop` the shop, `src/web/admin` the admin panel, `src/shared` the lists both sides use, and `db` the tables. The STEP reader is in `src/web/step`. It uses [occt-import-js](https://github.com/kovacsv/occt-import-js) and Open CASCADE, both under the LGPL 2.1 licence. Their licence texts are in `node_modules/occt-import-js/dist`.

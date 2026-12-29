@@ -1,6 +1,6 @@
 # Security check
 
-Checked on 27 December 2026 with 41 automated tests that attack the running site (`tests/security.test.ts`). All pass. This was run on a local copy, not on your live Cloudflare site, and it isn't a substitute for an independent penetration test.
+Checked on 29 December 2026, after the move to Vercel, with 41 automated tests that attack the running site (`tests/security.test.ts`). All pass. This was run on a local copy, not on your live site, and it isn't a substitute for an independent penetration test.
 
 | # | Risk | Protection | How it was checked |
 |---|---|---|---|
@@ -12,13 +12,13 @@ Checked on 27 December 2026 with 41 automated tests that attack the running site
 | 6 | Remote code execution | Nothing on the server or the pages runs text as code. The STEP reader, a ready-made library, does build code as it runs, so it works in a sealed background worker in the admin's browser with no network, page or cookie access | Code scan, prototype pollution attempts, and a check of the worker's rules |
 | 7 | Prompt injection | **Doesn't apply.** The site has no AI in it | Code and package scan |
 | 8 | Session hijacking | Random 256-bit token, stored as a hash, in a cookie scripts can't read. New one at each sign-in. Staff are signed out after 2 idle hours | Old, stolen and idle sessions replayed |
-| 9 | Exposed API keys | Keys are Cloudflare secrets | Scan of the published files and code, and requests for private files |
+| 9 | Exposed API keys | Keys are Vercel environment variables | Scan of the published files and code, and requests for private files |
 | 10 | Unauthenticated endpoints | Every route must declare who may use it, or the code won't compile | Every private route called without signing in |
 | 11 | Mass assignment | Unknown fields are refused | Tried to set role, price, total and paid status |
 | 12 | Unverified webhooks | Signature, amount and currency are checked, and each payment counts once | Missing, wrong and replayed signatures |
-| 13 | Public storage buckets | The bucket is private. Only product photos and banner designs can be read, through the site | Tried to list and leave the photo folder |
+| 13 | Public file storage | Files sit in the database. Only product photos and banner designs can be read, through the site | Tried to list and leave the photo folder |
 | 14 | No input validation | Every input has a type, format and limit | Negative, fractional and huge values, and 10 buyers racing for 3 units |
-| 15 | No file upload validation | Photos: real JPG, PNG or WebP only, up to 3 MB. Banner designs: every byte must fit the model format, up to 12 MB, admin only. Both are renamed by the server | Scripts, SVG and PHP disguised as images. Pages, raw STEP files, and cut or altered models sent as designs |
+| 15 | No file upload validation | Photos: real JPG, PNG or WebP only, up to 3 MB. Banner designs: every byte must fit the model format, up to 12 MB (4 MB once zipped), admin only. Both are renamed by the server | Scripts, SVG and PHP disguised as images. Pages, raw STEP files, and cut or altered models sent as designs |
 | 16 | Excessive AI permissions | **Doesn't apply.** The site has no AI in it | Code and package scan |
 | 17 | Privilege escalation | Role and section are checked on the server for each request | Every staff route called as a customer, and as a limited employee. Other people's orders and tasks requested |
 | 18 | Authentication bypass | Slow password hashing, 8 tries per 15 minutes, one-use reset links | Forged cookies and headers, odd addresses, repeated guesses |
@@ -38,6 +38,5 @@ Checked on 27 December 2026 with 41 automated tests that attack the running site
 
 ## After you go live
 
-- Never turn on the R2 bucket's public address.
 - Run `npm audit` monthly and update packages.
 - Turn on daily backups with your database provider.

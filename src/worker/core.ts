@@ -3,11 +3,10 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { Module, Role } from "../shared/constants.ts";
+import type { MediaStore } from "./media.ts";
 
 export interface Bindings {
-  HYPERDRIVE: Hyperdrive;
-  MEDIA: R2Bucket;
-  ASSETS: Fetcher;
+  DATABASE_URL: string;
   APP_URL: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
@@ -25,6 +24,8 @@ export function connect(url: string) {
   return postgres(url, {
     max: 4,
     fetch_types: false,
+    prepare: false, // works behind connection poolers such as Neon's and Supabase's
+    onnotice: () => {},
     // bigint columns hold paise and ids, both far below 2^53
     types: { bigint: { to: 20, from: [20], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
              numeric: { to: 1700, from: [1700], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
@@ -34,7 +35,7 @@ export function connect(url: string) {
 export type Sql = ReturnType<typeof connect>;
 export type Tx = postgres.TransactionSql<{ bigint: number; numeric: number; date: string }>;
 
-export type AppEnv = { Bindings: Bindings; Variables: { sql: Sql; user: SessionUser | null; sessionHash: string | null } };
+export type AppEnv = { Bindings: Bindings; Variables: { sql: Sql; media: MediaStore; user: SessionUser | null; sessionHash: string | null } };
 export type Ctx = Context<AppEnv>;
 
 /** Who may call a route. Every route must state one: there is no default, so none can be left open by accident. */
@@ -134,7 +135,8 @@ export async function limit(sql: Sql, key: string, max: number, seconds: number)
     returning hits`;
   if (r!.hits > max) fail(429, "Too many attempts. Wait a few minutes and try again.");
 }
-export const ip = (c: Ctx) => c.req.header("cf-connecting-ip") ?? "local";
+/** Vercel sets x-real-ip itself and overwrites anything a visitor sends in it. */
+export const ip = (c: Ctx) => c.req.header("x-real-ip") ?? "local";
 
 export async function nextNumber(tx: Tx, name: "enquiry" | "quotation" | "invoice") {
   const [r] = await tx`update counters set value = value + 1 where name = ${name} returning value`;

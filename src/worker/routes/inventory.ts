@@ -132,9 +132,9 @@ route("post", "/admin/products/:id/image", "inventory", async (c) => {
   const kind = MAGIC.find(([, test]) => test(bytes))?.[0];
   if (!kind) fail(415, "Use a JPG, PNG or WebP image.");
   const key = `products/${crypto.randomUUID()}.${kind}`;
-  await c.env.MEDIA.put(key, bytes);
+  await c.get("media").put(key, bytes);
   await sql`update products set image_key = ${key} where id = ${id}`;
-  if (p.image_key) await c.env.MEDIA.delete(p.image_key);
+  if (p.image_key) await c.get("media").delete(p.image_key);
   await audit(c, sql, "changed image", "product", id);
   return c.json({ image_key: key });
 });
