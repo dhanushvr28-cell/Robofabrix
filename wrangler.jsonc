@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "robofabrix",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+  // The bucket stays private. Never turn on its public r2.dev address.
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "robofabrix-media" }],
+  // Paste the id that "wrangler hyperdrive create" prints (README, step 3).
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_ID" }],
+  "vars": {
+    "APP_URL": "http://localhost:8787",
+    "MAIL_FROM": "Robofabrix <noreply@example.com>"
+  },
+  "triggers": { "crons": ["30 20 * * *"] },
+  "observability": { "enabled": true }
+}

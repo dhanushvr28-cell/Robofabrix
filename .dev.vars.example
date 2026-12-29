@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local work. Never commit .dev.vars.
+DATABASE_URL="postgres://robofabrix:local-dev-only@localhost:5432/robofabrix"
+# RAZORPAY_KEY_ID=""
+# RAZORPAY_KEY_SECRET=""
+# RAZORPAY_WEBHOOK_SECRET=""
+# RESEND_API_KEY=""

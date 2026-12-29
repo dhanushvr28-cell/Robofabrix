@@ -1,0 +1,5 @@
+html{background:#f6f1e6}html[data-theme=dark]{background:#000}body{margin:0}
+.boot{min-height:100vh;display:grid;place-items:center}
+.boot img{animation:gear 2.4s linear infinite}
+@keyframes gear{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.boot img{animation:none}}
