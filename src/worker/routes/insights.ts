@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { can, f, like, query, route, type Ctx } from "../core.ts";
+import { filled } from "../vault.ts";
 
 const VALID = (c: Ctx) => {
   const sql = c.get("sql");
@@ -67,11 +68,26 @@ route("get", "/admin/notifications", "staff", async (c) => {
   const plural = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   if (can(me, "bills")) {
     const k = await n(sql`select count(*)::int as n from bills where status = 'placed'`);
+    const m = await n(sql`select count(*)::int as n from bills where kind = 'invoice' and payment_status = 'unpaid' and payment_ref <> '' and status not in ('cancelled','refunded')`);
+    if (m) out.push({ text: `${plural(m, "payment is", "payments are")} waiting for you to check`, to: "/admin/bills?payment=check", tone: "gold" });
+    const late = await n(sql`select count(*)::int as n from bills where status = 'cancelled' and payment_status = 'paid'`);
+    if (late) out.push({ text: `${plural(late, "cancelled order was", "cancelled orders were")} paid and ${late === 1 ? "needs" : "need"} a refund`, to: "/admin/bills?status=cancelled&payment=paid", tone: "bad" });
     if (k) out.push({ text: `${plural(k, "website order is", "website orders are")} waiting to be confirmed`, to: "/admin/bills?status=placed", tone: "gold" });
   }
   if (can(me, "enquiries")) {
     const k = await n(sql`select count(*)::int as n from enquiries where status = 'new'`);
     if (k) out.push({ text: `${plural(k, "new enquiry needs", "new enquiries need")} a reply`, to: "/admin/enquiries?status=new", tone: "gold" });
+  }
+  if (can(me, "support")) {
+    const k = await n(sql`select count(*)::int as n from tickets where status in ('open','with_admin')`);
+    if (k) out.push({ text: `${plural(k, "support ticket needs", "support tickets need")} a reply`, to: "/admin/support", tone: "gold" });
+  }
+  if (me!.role === "admin") {
+    const k = await n(sql`select count(*)::int as n from checks where status = 'pending'`);
+    if (k) out.push({ text: `${plural(k, "request from a technician needs", "requests from technicians need")} your approval`, to: "/admin/approvals", tone: "gold" });
+    if (!(await filled(c)).mail) out.push({ text: "Connect your Gmail so people get codes and can reset a forgotten password", to: "/admin/settings?tab=email", tone: "bad" });
+    const [s] = await sql`select upi_on and upi_id = '' as upi, bank_on and bank_account = '' as bank from settings`;
+    if (s!.upi || s!.bank) out.push({ text: `Add your ${[s!.upi && "UPI ID", s!.bank && "bank account"].filter(Boolean).join(" and ")} so customers can pay`, to: "/admin/settings?tab=payments", tone: "bad" });
   }
   if (can(me, "inventory")) {
     const o = await n(sql`select count(*)::int as n from products where not archived and not quote_only and stock = 0`);

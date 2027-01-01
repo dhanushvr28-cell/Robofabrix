@@ -1,8 +1,8 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { mediaStore } from "./media.ts";
-import { api, connect, type AppEnv, type Ctx, type Sql } from "./core.ts";
+import { api, connect, type AppEnv, type Ctx } from "./core.ts";
+import { settle } from "./mail.ts";
 import { cookieName, loadSession } from "./routes/auth.ts";
 import "./routes/shop.ts";
 import "./routes/account.ts";
@@ -12,6 +12,10 @@ import "./routes/enquiries.ts";
 import "./routes/bills.ts";
 import "./routes/insights.ts";
 import "./routes/work.ts";
+import "./routes/support.ts";
+import "./routes/tech.ts";
+import "./routes/reviews.ts";
+import "./routes/integrations.ts";
 import "./routes/management.ts";
 
 const app = new Hono<AppEnv>();
@@ -41,37 +45,31 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-const database = async (c: Context<AppEnv>, next: () => Promise<void>) => {
-  const sql = connect(c.env.DATABASE_URL);
-  c.set("sql", sql);
-  c.set("media", mediaStore(sql));
-  try { await next(); } finally {
-    // About one request in 200 also clears expired sessions, reset links and old rate-limit counters.
-    c.executionCtx.waitUntil((Math.random() < 0.005 ? cleanUp(sql).catch(console.error) : Promise.resolve()).then(() => sql.end({ timeout: 5 })));
-  }
-};
-app.use("/api/*", database);
-app.use("/media/*", database);
-
 app.use("/api/*", async (c, next) => {
+  const sql = connect(c.env.HYPERDRIVE.connectionString);
+  c.set("sql", sql);
   c.set("user", null);
   c.set("sessionHash", null);
-  const token = getCookie(c, cookieName(c as Ctx));
-  if (token) await loadSession(c as Ctx, token);
-  await next();
+  try {
+    const token = getCookie(c, cookieName(c as Ctx));
+    if (token) await loadSession(c as Ctx, token);
+    await next();
+  } finally {
+    c.executionCtx.waitUntil(settle(sql).then(() => sql.end({ timeout: 5 })));
+  }
 });
 
 app.route("/api", api);
 app.all("/api/*", (c) => c.json({ error: "Not found." }, 404));
 
-// Images live in the database. Only files under products/ with a name we generated can be read, through here.
+// Images live in a private bucket. Only files under products/ with a name we generated can be read, through here.
 app.get("/media/products/:file", async (c) => {
   const file = c.req.param("file");
   if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(file)) return c.text("Not found", 404);
-  const obj = await c.get("media").get(`products/${file}`);
+  const obj = await c.env.MEDIA.get(`products/${file}`);
   if (!obj) return c.text("Not found", 404);
   const type = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[file.split(".")[1]!]!;
-  return new Response(obj, {
+  return new Response(obj.body, {
     headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; sandbox" },
   });
 });
@@ -79,13 +77,18 @@ app.get("/media/products/:file", async (c) => {
 app.get("/media/banners/:file", async (c) => {
   const file = c.req.param("file");
   if (!/^[0-9a-f-]{36}\.rfm$/.test(file)) return c.text("Not found", 404);
-  const obj = await c.get("media").get(`banners/${file}`);
+  const obj = await c.env.MEDIA.get(`banners/${file}`);
   if (!obj) return c.text("Not found", 404);
-  return new Response(obj, {
+  return new Response(obj.body, {
+    encodeBody: "manual",
     headers: { "Content-Type": "application/octet-stream", "Content-Encoding": "gzip", "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; sandbox" },
   });
 });
 app.all("/media/*", (c) => c.text("Not found", 404));
+app.all("*", async (c) => {
+  const r = await c.env.ASSETS.fetch(c.req.raw);
+  return new Response(r.body, r); // a copy, because the original's headers are read-only
+});
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
@@ -97,10 +100,15 @@ app.onError((err, c) => {
   return c.json({ error: "The server couldn't finish that. Try again." }, 500);
 });
 
-async function cleanUp(sql: Sql) {
-  await sql`delete from sessions where expires_at < now()`;
-  await sql`delete from password_resets where expires_at < now()`;
-  await sql`delete from rate_limits where window_start < now() - interval '1 day'`;
-}
-
-export default app;
+export default {
+  fetch: app.fetch,
+  // Daily clean-up of expired sessions, reset links and rate-limit counters.
+  async scheduled(_e, env) {
+    const sql = connect(env.HYPERDRIVE.connectionString);
+    await sql`delete from sessions where expires_at < now()`;
+    await sql`delete from password_resets where expires_at < now()`;
+    await sql`delete from email_codes where expires_at < now()`;
+    await sql`delete from rate_limits where window_start < now() - interval '1 day'`;
+    await sql.end();
+  },
+} satisfies ExportedHandler<AppEnv["Bindings"]>;

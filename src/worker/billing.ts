@@ -2,10 +2,19 @@ import { fail, nextNumber, type Tx } from "./core.ts";
 
 export interface Line { product_id: number | null; name: string; sku: string; hsn: string; category: string; qty: number; unit_price_paise: number; gst_rate: number; unit_cost_paise: number | null; quote_only: boolean }
 
-const totals = (l: Line) => {
-  const total = l.unit_price_paise * l.qty;
-  return { total, tax: Math.round(total - total / (1 + l.gst_rate / 100)) }; // prices include GST
-};
+/** Prices include GST once the shop has a GSTIN. Without one, no GST is charged, so none is recorded. */
+const taxIn = (total: number, rate: number, registered: boolean) => (registered ? Math.round(total - total / (1 + rate / 100)) : 0);
+
+/** One line of an order's history, shown to the customer and the team. */
+export const event = (tx: Tx, billId: number, what: string, note: string, userId: number | null) => tx`insert into bill_events (bill_id, what, note, by_id) values (${billId}, ${what}, ${note}, ${userId})`;
+
+/** Works the GST out again when a quotation becomes an invoice, because the shop may have got its GSTIN in between. */
+export async function retax(tx: Tx, billId: number) {
+  const [s] = await tx`select gstin from settings`, items = await tx`select id, total_paise, gst_rate from bill_items where bill_id = ${billId}`;
+  let tax = 0;
+  for (const i of items) { const t = taxIn(i.total_paise, i.gst_rate, !!s!.gstin); tax += t; await tx`update bill_items set tax_paise = ${t} where id = ${i.id}`; }
+  await tx`update bills set tax_paise = ${tax}, seller_gstin = ${s!.gstin} where id = ${billId}`;
+}
 
 /** Looks up products by id and locks them, so two orders can't sell the same last unit. Rows are locked in id order to avoid deadlocks. */
 export async function linesFor(tx: Tx, wanted: { product_id: number; qty: number }[], shopper: boolean): Promise<Line[]> {
@@ -52,12 +61,14 @@ export interface BillHead {
 export async function createBill(tx: Tx, kind: "quotation" | "invoice", h: BillHead, lines: Line[], status: string) {
   if (!lines.length) fail(400, "Add at least one item.");
   const number = await nextNumber(tx, kind);
-  const sums = lines.map(totals);
-  const [b] = await tx`insert into bills (number, kind, status, origin, user_id, enquiry_id, channel, customer_type, customer_name, phone, email, gstin, address, city, state, pincode, payment_mode, payment_status, remarks, created_by, tax_paise, total_paise)
-    values (${number}, ${kind}, ${status}, ${h.origin}, ${h.user_id}, ${h.enquiry_id}, ${h.channel}, ${h.customer_type}, ${h.customer_name}, ${h.phone}, ${h.email}, ${h.gstin}, ${h.address}, ${h.city}, ${h.state}, ${h.pincode}, ${h.payment_mode}, ${h.payment_status}, ${h.remarks}, ${h.created_by}, ${sums.reduce((a, s) => a + s.tax, 0)}, ${sums.reduce((a, s) => a + s.total, 0)}) returning id`;
+  const [s] = await tx`select gstin from settings`, registered = !!s!.gstin;
+  const sums = lines.map((l) => { const total = l.unit_price_paise * l.qty; return { total, tax: taxIn(total, l.gst_rate, registered) }; });
+  const [b] = await tx`insert into bills (number, kind, status, origin, user_id, enquiry_id, channel, customer_type, customer_name, phone, email, gstin, address, city, state, pincode, payment_mode, payment_status, remarks, created_by, seller_gstin, paid_at, tax_paise, total_paise)
+    values (${number}, ${kind}, ${status}, ${h.origin}, ${h.user_id}, ${h.enquiry_id}, ${h.channel}, ${h.customer_type}, ${h.customer_name}, ${h.phone}, ${h.email}, ${h.gstin}, ${h.address}, ${h.city}, ${h.state}, ${h.pincode}, ${h.payment_mode}, ${h.payment_status}, ${h.remarks}, ${h.created_by}, ${s!.gstin}, ${h.payment_status === "paid" ? tx`now()` : null}, ${sums.reduce((a, s) => a + s.tax, 0)}, ${sums.reduce((a, s) => a + s.total, 0)}) returning id`;
   for (const [i, l] of lines.entries())
     await tx`insert into bill_items (bill_id, product_id, name, sku, hsn, category, qty, unit_price_paise, gst_rate, total_paise, tax_paise, unit_cost_paise)
       values (${b!.id}, ${l.product_id}, ${l.name}, ${l.sku}, ${l.hsn}, ${l.category}, ${l.qty}, ${l.unit_price_paise}, ${l.gst_rate}, ${sums[i]!.total}, ${sums[i]!.tax}, ${l.unit_cost_paise})`;
   if (kind === "invoice") await takeStock(tx, b!.id, number, h.created_by);
+  await event(tx, b!.id, status, "", h.created_by ?? h.user_id);
   return { id: b!.id as number, number, total_paise: sums.reduce((a, s) => a + s.total, 0) };
 }

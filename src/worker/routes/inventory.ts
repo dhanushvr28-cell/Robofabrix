@@ -14,11 +14,11 @@ async function categoryId(tx: Tx, name: string) {
 const product = {
   name: f.req(200), sku: f.req(60), category: f.req(80), hsn: z.string().trim().regex(/^(\d{4,8})?$/, "Use 4 to 8 digits"), description: f.text(4000),
   specs: z.array(z.tuple([f.req(60), f.req(200)])).max(40),
-  price_paise: f.paise, cost_paise: f.paise.nullable(), gst_rate: z.number().min(0).max(40), low_stock_at: z.number().int().min(0).max(100000),
+  price_paise: f.paise, mrp_paise: f.paise.nullable(), cost_paise: f.paise.nullable(), gst_rate: z.number().min(0).max(40), low_stock_at: z.number().int().min(0).max(100000),
   quote_only: z.boolean(), published: z.boolean(), model: z.enum(["", ...(Object.keys(MODELS) as ModelKind[])]),
 };
 const NewProduct = z.strictObject({
-  ...product, hsn: product.hsn.default(""), description: product.description.default(""), specs: product.specs.default([]), cost_paise: product.cost_paise.default(null),
+  ...product, hsn: product.hsn.default(""), description: product.description.default(""), specs: product.specs.default([]), cost_paise: product.cost_paise.default(null), mrp_paise: product.mrp_paise.default(null),
   gst_rate: product.gst_rate.default(18), low_stock_at: product.low_stock_at.default(10), quote_only: z.boolean().default(false), published: z.boolean().default(true), model: product.model.default(""),
   stock: z.number().int().min(0).max(1_000_000).default(0),
 });
@@ -28,8 +28,8 @@ async function insertProduct(tx: Tx, p: z.infer<typeof NewProduct>, userId: numb
   let slug = slugify(p.name);
   const [clash] = await tx`select 1 from products where slug = ${slug}`;
   if (clash) slug = `${slug}-${slugify(p.sku)}`;
-  const [r] = await tx`insert into products (sku, slug, name, category_id, hsn, description, specs, price_paise, cost_paise, gst_rate, stock, low_stock_at, quote_only, published, model)
-    values (${p.sku}, ${slug}, ${p.name}, ${cat}, ${p.hsn}, ${p.description}, ${tx.json(p.specs)}, ${p.price_paise}, ${p.cost_paise}, ${p.gst_rate}, ${p.stock}, ${p.low_stock_at}, ${p.quote_only}, ${p.published}, ${p.model}) returning id`;
+  const [r] = await tx`insert into products (sku, slug, name, category_id, hsn, description, specs, price_paise, mrp_paise, cost_paise, gst_rate, stock, low_stock_at, quote_only, published, model)
+    values (${p.sku}, ${slug}, ${p.name}, ${cat}, ${p.hsn}, ${p.description}, ${tx.json(p.specs)}, ${p.price_paise}, ${p.mrp_paise}, ${p.cost_paise}, ${p.gst_rate}, ${p.stock}, ${p.low_stock_at}, ${p.quote_only}, ${p.published}, ${p.model}) returning id`;
   if (p.stock > 0) await tx`insert into stock_movements (product_id, kind, qty, unit_cost_paise, note, created_by) values (${r!.id}, 'opening', ${p.stock}, ${p.cost_paise}, 'Opening stock', ${userId})`;
   return r!.id as number;
 }
@@ -53,7 +53,7 @@ route("get", "/admin/products", "inventory", async (c) => {
     ${q.search ? sql`and (p.name ilike ${like(q.search)} or p.sku ilike ${like(q.search)} or p.hsn ilike ${like(q.search)} or c.name ilike ${like(q.search)} or p.description ilike ${like(q.search)})` : sql``}
     ${q.category ? sql`and c.slug = ${q.category}` : sql``}`;
   const [t] = await sql`select count(*)::int as total from products p join categories c on c.id = p.category_id where ${where}`;
-  const items = await sql`select p.id, p.sku, p.slug, p.name, c.name as category, c.art, p.hsn, p.description, p.specs, p.price_paise, p.cost_paise, p.gst_rate, p.stock, p.low_stock_at, p.quote_only, p.published, p.image_key, p.model
+  const items = await sql`select p.id, p.sku, p.slug, p.name, c.name as category, c.art, p.hsn, p.description, p.specs, p.price_paise, p.mrp_paise, p.cost_paise, p.gst_rate, p.stock, p.low_stock_at, p.quote_only, p.published, p.image_key, p.model
     from products p join categories c on c.id = p.category_id where ${where} order by p.name, p.id limit ${q.size} offset ${(q.page - 1) * q.size}`;
   return c.json({ items, total: t!.total, page: q.page, pages: Math.max(1, Math.ceil(t!.total / q.size)) });
 });
@@ -98,9 +98,10 @@ route("patch", "/admin/products/:id", "inventory", async (c) => {
     if (category) set.category_id = await categoryId(tx, category);
     if (specs) set.specs = tx.json(specs);
     if (!Object.keys(set).length) fail(400, "Nothing to change.");
-    const [r] = await tx`update products set ${tx(set as Record<string, string>)} where id = ${id} and not archived returning id`;
-    if (!r) fail(404, "That product no longer exists.");
-    await audit(c, tx, "edited", "product", id, { name: b.name, price_paise: b.price_paise });
+    const [old] = await tx`select name, price_paise from products where id = ${id} and not archived for update`;
+    if (!old) fail(404, "That product no longer exists.");
+    await tx`update products set ${tx(set as Record<string, string>)} where id = ${id}`;
+    await audit(c, tx, "edited", "product", id, { name: b.name ?? old.name, ...(b.price_paise !== undefined && b.price_paise !== old.price_paise ? { old_price_paise: old.price_paise, new_price_paise: b.price_paise } : {}) });
   });
   return c.json({ ok: true });
 });
@@ -132,9 +133,9 @@ route("post", "/admin/products/:id/image", "inventory", async (c) => {
   const kind = MAGIC.find(([, test]) => test(bytes))?.[0];
   if (!kind) fail(415, "Use a JPG, PNG or WebP image.");
   const key = `products/${crypto.randomUUID()}.${kind}`;
-  await c.get("media").put(key, bytes);
+  await c.env.MEDIA.put(key, bytes);
   await sql`update products set image_key = ${key} where id = ${id}`;
-  if (p.image_key) await c.get("media").delete(p.image_key);
+  if (p.image_key) await c.env.MEDIA.delete(p.image_key);
   await audit(c, sql, "changed image", "product", id);
   return c.json({ image_key: key });
 });

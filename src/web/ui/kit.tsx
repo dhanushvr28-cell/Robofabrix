@@ -52,17 +52,19 @@ export function Form({ onSubmit, action, children, onCancel, danger, extra }: { 
 export const Confirm = ({ title, text, action, onYes, onClose }: { title: string; text: string; action: string; onYes: () => Promise<void>; onClose: () => void }) =>
   <Dialog title={title} onClose={onClose}><p className="lead">{text}</p><Form danger action={action} onCancel={onClose} onSubmit={async () => { await onYes(); onClose(); }} /></Dialog>;
 
-const ToastCtx = createContext<(t: string) => void>(() => {});
+/** Something the toast can take back, such as removing a part from the cart. */
+export interface Undo { label: string; run: () => void }
+const ToastCtx = createContext<(t: string, undo?: Undo) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 export function ToastHost({ children }: { children: ReactNode }) {
-  const [t, set] = useState<{ id: number; text: string } | null>(null);
-  const [show] = useState(() => (text: string) => set({ id: Date.now(), text }));
-  useEffect(() => { if (!t) return; const x = setTimeout(() => set(null), 3800); return () => clearTimeout(x); }, [t]);
+  const [t, set] = useState<{ id: number; text: string; undo?: Undo } | null>(null), [hold, setHold] = useState(false);
+  const [show] = useState(() => (text: string, undo?: Undo) => { setHold(false); set({ id: Date.now(), text, undo }); });
+  useEffect(() => { if (!t || hold) return; const x = setTimeout(() => set(null), t.undo ? 7000 : 3800); return () => clearTimeout(x); }, [t, hold]); // pointing at it, or reaching it by keyboard, keeps it open
   return (
     <ToastCtx.Provider value={show}>
       {children}
       <div className="toast-zone" role="status">
-        <AnimatePresence>{t && <motion.div key={t.id} className="toast" initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }}>{t.text}</motion.div>}</AnimatePresence>
+        <AnimatePresence>{t && <motion.div key={t.id} className={t.undo ? "toast toast-undo" : "toast"} initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ type: "spring", stiffness: 520, damping: 38 }} onPointerEnter={() => setHold(true)} onPointerLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{t.text}{t.undo && <button type="button" onClick={() => { t.undo!.run(); set(null); }}><svg className={hold ? "hold" : ""} width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle className="ring" cx="12" cy="12" r="10" pathLength="1" /><path d="M8 11h5.5a2.5 2.5 0 0 1 0 5H11M8 11l2.5-2.5M8 11l2.5 2.5" /></svg>{t.undo.label}</button>}</motion.div>}</AnimatePresence>
       </div>
     </ToastCtx.Provider>
   );

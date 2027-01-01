@@ -28,7 +28,7 @@ export function Dashboard() {
       <State {...r} has={!!d} retry={r.reload}>
         {d && !d.sales && <Empty>Welcome, {me?.name}. Choose a section from the menu to start.</Empty>}
         {d?.sales && <>
-          <Stats items={[{ label: "Total sales", value: inr0(d.sales.sales_paise), note: "GST included", main: true }, { label: "Bills", value: num(d.sales.bills) }, { label: "Units sold", value: num(units) }, { label: "Different parts sold", value: num(d.components.length) }]} />
+          <Stats items={[{ label: "Total sales", value: inr0(d.sales.sales_paise), main: true }, { label: "Bills", value: num(d.sales.bills) }, { label: "Units sold", value: num(units) }, { label: "Different parts sold", value: num(d.components.length) }]} />
           {d.sales.bills === 0 ? <Empty>No sales in this period. Choose a longer one above.</Empty> : <>
             {cols.length > 1 && <section className="panel"><h2>Sales over time</h2><Columns rows={cols} /></section>}
             <div className="split">

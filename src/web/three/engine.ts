@@ -64,8 +64,12 @@ export class View {
 
   hold(on: boolean) { this.held = on; if (!on) this.vel = SPEED; wake(); }
   turn(dx: number, dy: number) { this.yaw += dx; this.tilt = Math.max(-1.2, Math.min(1.2, this.tilt + dy)); this.dirty = true; wake(); }
-  /** 1 takes the model apart, 0 puts it together. */
-  explode(v: 0 | 1) { this.want = v; wake(); }
+  /** 1 takes the model apart, 0 puts it together, and anything between is part way. */
+  explode(v: number) {
+    this.want = v;
+    if (this.o.still) { this.apart = v; this.fit = 1 + v * 0.24; this.yaw = this.yaw0; this.dirty = true; } // no gliding for people who asked for less motion
+    wake();
+  }
 
   step(dt: number) {
     if (this.o.still) return;

@@ -49,6 +49,7 @@ if (process.argv.includes("--demo")) {
   const admin = await person("Demo Admin", "admin@example.com", "admin", []);
   const e1 = await person("Nila Varman", "nila@example.com", "employee", ["enquiries", "bills", "inventory", "tasks"]);
   const e2 = await person("Arjun Das", "arjun@example.com", "employee", ["tasks", "enquiries"]);
+  const tech = await person("Ravi Kumar", "ravi@example.com", "technician", []);
   const shopper = await person("Meera Iyer", "meera@example.com", "customer", []);
   const people = [["Kavin Prakash", "Coimbatore"], ["Divya Raman", "Salem"], ["Rahul Menon", "Kochi"], ["Sample Engineering College", "Erode"], ["Asha Kulkarni", "Pune"], ["Example Automation Works", "Chennai"], ["Farhan Ali", "Madurai"], ["Test Public School", "Tiruppur"], ["Lakshmi Suresh", "Trichy"], ["Vikram Shetty", "Bengaluru"]] as const;
   const stocked = ["MTR-201", "CHS-701", "CHS-702"].map((k) => ids[k]!);
@@ -90,6 +91,10 @@ if (process.argv.includes("--demo")) {
     ["Photograph the new BO motor stock", e1, "low", "E-commerce", 12, []],
   ];
   for (const [t, a, p, c, d, s] of jobs) await sql`insert into tasks (title, assignee_id, created_by, priority, category, deadline, subtasks, status) values (${t}, ${a}, ${admin}, ${p}, ${c}, current_date + ${d}::int, ${sql.json(s.map(([title, done]) => ({ title, done })))}, ${s.length ? "in_progress" : "assigned"})`;
+  await sql`insert into checks (product_id, kind, was, found, proposed, source, note, status, created_by) values (${ids["CHS-702"]!}, 'price', 4500, 5200, 4900, 'Ritchie Street shop', 'Two shops sell it above 50', 'pending', ${tech}), (${ids["CHS-704"]!}, 'restock', 0, 200, 200, '', 'Out for a week', 'pending', ${tech})`;
+  const [done] = await sql`select id, number from bills where user_id = ${shopper} and status = 'delivered' order by id desc limit 1`;
+  for (const [kind, subject, text, bill] of [["repair", "BO motor stopped turning", "One motor from my order hums but doesn't turn. Can you repair it?", done?.id ?? null], ["product", "Will the 65 mm wheel fit a metal gear motor?", "The shaft is 6 mm round.", null]] as const)
+    await sql.begin(async (tx) => { const [t] = await tx`insert into tickets (code, user_id, bill_id, kind, subject, repair_status) values (${await nextNumber(tx, "ticket")}, ${shopper}, ${bill}, ${kind}, ${subject}, ${kind === "repair" ? "requested" : ""}) returning id`; await tx`insert into ticket_messages (ticket_id, user_id, body) values (${t!.id}, ${shopper}, ${text})`; });
   await sql`insert into stock_movements (product_id, kind, qty, unit_cost_paise, note, moved_on) values (${ids["MTR-201"]!}, 'wastage', -4, 3400, 'Stripped gears in test', current_date - 6)`;
   await sql`update products set stock = stock - 4 where id = ${ids["MTR-201"]!}`;
   writeFileSync(".demo-logins.txt", logins.join("\n") + "\n");

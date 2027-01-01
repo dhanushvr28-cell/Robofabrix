@@ -1,5 +1,5 @@
-import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ThemeIcon } from "./motion.tsx";
 
 const now = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 
@@ -13,5 +13,5 @@ export function useTheme() {
 
 export function ThemeButton() {
   const t = useTheme(), next = t === "dark" ? "light" : "dark";
-  return <button type="button" className="icon" aria-label={`Use the ${next} theme`} title={`Use the ${next} theme`} onClick={() => { document.documentElement.dataset.theme = next; try { localStorage.setItem("rf-theme", next); } catch { /* private window */ } }}>{t === "dark" ? <Sun size={20} /> : <Moon size={20} />}</button>;
+  return <button type="button" className="icon" aria-label={`Use the ${next} theme`} title={`Use the ${next} theme`} onClick={() => { document.documentElement.dataset.theme = next; try { localStorage.setItem("rf-theme", next); } catch { /* private window */ } }}><ThemeIcon moon={t === "light"} /></button>;
 }

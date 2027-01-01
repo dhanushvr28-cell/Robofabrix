@@ -30,18 +30,18 @@ route("post", "/admin/banners", "admin", async (c) => {
   const zipped = gzipSync(bytes);
   // Vercel sends at most 4.5 MB in one reply, so a larger design could be stored but never shown.
   if (zipped.length > 4_000_000) fail(413, "This design is too large. Leave out small parts and export it again.");
-  await c.get("media").put(key, zipped);
+  await c.env.MEDIA.put(key, new Uint8Array(zipped));
   try {
     const [b] = await sql`insert into banners (title, text, product_id, model_key, created_by) values (${data.title}, ${data.text}, ${data.product_id ? Number(data.product_id) : null}, ${key}, ${c.get("user")!.id}) returning id`;
     await audit(c, sql, "posted", "design", b!.id, { name: data.title });
     return c.json({ id: b!.id }, 201);
-  } catch (e) { await c.get("media").delete(key); throw e; }
+  } catch (e) { await c.env.MEDIA.delete(key); throw e; }
 });
 
 route("delete", "/admin/banners/:id", "admin", async (c) => {
   const id = idParam(c), sql = c.get("sql"), [b] = await sql`delete from banners where id = ${id} returning title, model_key`;
   if (!b) fail(404, "That design was already removed.");
-  await c.get("media").delete(b.model_key);
+  await c.env.MEDIA.delete(b.model_key);
   await audit(c, sql, "removed", "design", id, { name: b.title });
   return c.json({ ok: true });
 });

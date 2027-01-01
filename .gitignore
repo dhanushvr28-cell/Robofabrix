@@ -1,7 +1,8 @@
 node_modules
 dist
-.vercel
+.wrangler
 .dev.vars
 .env*
 *.log
 .demo-logins.txt
+.vercel

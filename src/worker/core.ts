@@ -2,30 +2,33 @@ import postgres from "postgres";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import type { Module, Role } from "../shared/constants.ts";
-import type { MediaStore } from "./media.ts";
+import { MODULES, type Module, type Role } from "../shared/constants.ts";
 
 export interface Bindings {
-  DATABASE_URL: string;
+  HYPERDRIVE: Hyperdrive;
+  MEDIA: R2Bucket;
+  ASSETS: Fetcher;
   APP_URL: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
+  GMAIL_ADDRESS?: string;
+  GMAIL_APP_PASSWORD?: string;
+  /** Locks the service keys that the admin types into Settings. */ SETTINGS_KEY?: string;
 }
 
 export interface SessionUser {
   id: number; email: string; name: string; phone: string | null; role: Role; permissions: Module[];
-  must_change_password: boolean; address: string | null; city: string | null; state: string | null; pincode: string | null;
+  must_change_password: boolean; email_verified: boolean; address: string | null; city: string | null; state: string | null; pincode: string | null;
 }
 
 export function connect(url: string) {
-  return postgres(url, {
+  // Neon adds channel_binding to its addresses, which this library would pass on as an unknown setting.
+  return postgres(url.replace(/([?&])channel_binding=[^&]*&?/, "$1"), {
     max: 4,
     fetch_types: false,
-    prepare: false, // works behind connection poolers such as Neon's and Supabase's
-    onnotice: () => {},
     // bigint columns hold paise and ids, both far below 2^53
     types: { bigint: { to: 20, from: [20], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
              numeric: { to: 1700, from: [1700], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
@@ -35,16 +38,16 @@ export function connect(url: string) {
 export type Sql = ReturnType<typeof connect>;
 export type Tx = postgres.TransactionSql<{ bigint: number; numeric: number; date: string }>;
 
-export type AppEnv = { Bindings: Bindings; Variables: { sql: Sql; media: MediaStore; user: SessionUser | null; sessionHash: string | null } };
+export type AppEnv = { Bindings: Bindings; Variables: { sql: Sql; user: SessionUser | null; sessionHash: string | null } };
 export type Ctx = Context<AppEnv>;
 
 /** Who may call a route. Every route must state one: there is no default, so none can be left open by accident. */
-export type Access = "public" | "user" | "staff" | "admin" | Module;
+export type Access = "public" | "user" | "staff" | "tech" | "admin" | Module;
 
 export const registry: { method: string; path: string; access: Access }[] = [];
 export const api = new Hono<AppEnv>();
 
-const MODULE_RULES = new Set<Access>(["enquiries", "bills", "pnl", "tasks", "inventory", "reports"]);
+const MODULE_RULES = new Set<Access>([...MODULES]);
 
 export const can = (u: SessionUser | null, m: Module) => !!u && (u.role === "admin" || (u.role === "employee" && u.permissions.includes(m)));
 
@@ -56,6 +59,7 @@ function check(access: Access, user: SessionUser | null, path: string) {
   if (user.role === "customer") fail(403, "You don't have access to this.");
   if (access === "staff") return;
   if (user.role === "admin") return;
+  if (access === "tech" && user.role === "technician") return;
   if (MODULE_RULES.has(access) && can(user, access as Module)) return;
   fail(403, "You don't have access to this. Ask your admin to turn it on.");
 }
@@ -135,12 +139,11 @@ export async function limit(sql: Sql, key: string, max: number, seconds: number)
     returning hits`;
   if (r!.hits > max) fail(429, "Too many attempts. Wait a few minutes and try again.");
 }
-/** Vercel sets x-real-ip itself and overwrites anything a visitor sends in it. */
-export const ip = (c: Ctx) => c.req.header("x-real-ip") ?? "local";
+export const ip = (c: Ctx) => c.req.header("cf-connecting-ip") ?? "local";
 
-export async function nextNumber(tx: Tx, name: "enquiry" | "quotation" | "invoice") {
+export async function nextNumber(tx: Tx, name: "enquiry" | "quotation" | "invoice" | "ticket") {
   const [r] = await tx`update counters set value = value + 1 where name = ${name} returning value`;
-  return `${{ enquiry: "RFE", quotation: "RFQ", invoice: "RFI" }[name]}-${r!.value}`;
+  return `${{ enquiry: "RFE", quotation: "RFQ", invoice: "RFI", ticket: "RFS" }[name]}-${r!.value}`;
 }
 
 export function audit(c: Ctx, sql: Sql | Tx, action: string, entity: string, id: string | number, detail: Record<string, string | number | boolean | null | undefined> = {}) {

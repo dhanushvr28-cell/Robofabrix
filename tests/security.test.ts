@@ -114,7 +114,11 @@ describe("4. Server-side request forgery", () => {
     expect((await admin.req("PATCH", `/api/admin/products/${productId}`, { image_key: "http://169.254.169.254/" })).status).toBe(400);
     expect((await admin.req("PATCH", `/api/admin/products/${productId}`, { model: "http://169.254.169.254/x.glb" })).status).toBe(400);
     const targets = source().filter(([f]) => f.includes("worker")).flatMap(([, t]) => [...t.matchAll(/\bfetch\(\s*([^,)]+)/g)].map((m) => m[1]!)).filter((t) => t !== "c.req.raw");
-    expect(targets.sort()).toEqual(['"https://api.razorpay.com/v1/orders"', '"https://api.resend.com/emails"']);
+    expect(targets.sort()).toEqual(['"https://api.resend.com/emails"', "`${API}${path}`"]);
+    expect(readFileSync("src/worker/razorpay.ts", "utf8")).toContain('const API = "https://api.razorpay.com/v1";');
+    // the only changing part of that last address is a payment id made of letters and numbers
+    const o = (await order(shopper)).json;
+    for (const id of ["../orders", "pay_1/../../x", "http://169.254.169.254/"]) expect((await shopper.req("POST", `/api/account/orders/${o.id}/verify`, { razorpay_payment_id: id, razorpay_order_id: "order_1", razorpay_signature: "0" })).status).toBe(400);
   });
 });
 
@@ -153,7 +157,7 @@ describe("8. Session hijacking", () => {
     expect((await sql`select 1 from sessions where token_hash = ${sha256(token)}`).length).toBe(1);
   });
   it("uses a Secure, host-locked cookie on HTTPS", async () => {
-    const env = { DATABASE_URL: readFileSync(".dev.vars", "utf8").match(/DATABASE_URL="([^"]+)"/)![1], APP_URL: "https://shop.test" } as never;
+    const env = { HYPERDRIVE: { connectionString: readFileSync(".dev.vars", "utf8").match(/DATABASE_URL="([^"]+)"/)![1] }, APP_URL: "https://shop.test" } as never;
     const r = await worker.fetch(new Request("https://shop.test/api/auth/login", { method: "POST", headers: { origin: "https://shop.test", "content-type": "application/json" }, body: JSON.stringify({ email: mail("shopper"), password: PW }) }) as never, env, { waitUntil() {}, passThroughOnException() {} } as never);
     expect(r.headers.get("set-cookie")).toMatch(/^__Host-rf_session=.*Path=\/.*HttpOnly.*Secure/i);
   });
@@ -177,11 +181,11 @@ describe("8. Session hijacking", () => {
 describe("9. Exposed API keys", () => {
   it("ships no secret in the web files or the code", () => {
     const secret = /rzp_(live|test)_\w{8}|\bre_[A-Za-z0-9]{12}|sk_(live|test)_|AKIA[0-9A-Z]{16}|-----BEGIN|postgres(ql)?:\/\/[^\s"']+:[^\s"']+@/;
-    for (const f of [...files("dist"), ...files("src"), "vercel.json"].filter((f) => /\.(js|css|html|tsx?|json)$/.test(f))) expect(readFileSync(f, "utf8").match(secret)?.[0], f).toBeUndefined();
+    for (const f of [...files("dist"), ...files("src"), "wrangler.jsonc"].filter((f) => /\.(js|css|html|tsx?|jsonc)$/.test(f))) expect(readFileSync(f, "utf8").match(secret)?.[0], f).toBeUndefined();
     expect(readFileSync(".gitignore", "utf8")).toContain(".dev.vars");
   });
   it("serves no private file or map", async () => {
-    for (const p of ["/.dev.vars", "/.env", "/vercel.json", "/.git/config", "/package.json", "/db/001_init.sql"]) expect((await anon.req("GET", p)).text, p).toContain("<!doctype html>");
+    for (const p of ["/.dev.vars", "/.env", "/wrangler.jsonc", "/.git/config", "/package.json", "/db/001_init.sql"]) expect((await anon.req("GET", p)).text, p).toContain("<!doctype html>");
     for (const p of ["/shop", "/admin", "/staff"]) expect((await anon.req("HEAD", p)).status, p).toBe(200); // search engines and link previews
     expect(files("dist").filter((f) => f.endsWith(".map"))).toEqual([]);
     expect(Object.keys((await anon.req("GET", "/api/config")).json).join()).not.toMatch(/secret|key|token/);
@@ -193,7 +197,7 @@ describe("10. Unauthenticated endpoints", () => {
   it("answers strangers only on the routes meant for them", async () => {
     expect(registry.length).toBeGreaterThan(45);
     for (const r of registry.filter((r) => r.access !== "public")) expect((await anon.req(r.method.toUpperCase(), url(r.path), r.method === "get" ? undefined : {})).status, `${r.method} ${r.path}`).toBe(401);
-    expect(registry.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort()).toEqual(["get /auth/me", "get /config", "get /shop/banners", "get /shop/categories", "get /shop/products", "get /shop/products/:slug", "post /auth/forgot", "post /auth/login", "post /auth/logout", "post /auth/reset", "post /auth/signup", "post /shop/enquiries", "post /webhooks/razorpay"]);
+    expect(registry.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort()).toEqual(["get /auth/me", "get /config", "get /shop/banners", "get /shop/categories", "get /shop/products", "get /shop/products/:slug", "get /shop/products/:slug/reviews", "get /sitemap.xml", "post /auth/forgot", "post /auth/login", "post /auth/logout", "post /auth/reset", "post /auth/signup", "post /shop/enquiries", "post /webhooks/razorpay"]);
   });
   it("doesn't show shoppers purchase costs or exact stock", async () => { for (const p of [`/api/shop/products/${slug}`, "/api/shop/products"]) expect((await anon.req("GET", p)).text).not.toMatch(/cost|"stock"/); });
 });
@@ -228,6 +232,15 @@ describe("12. Unverified webhooks", () => {
   });
 });
 
+describe("12. Payment receipts from the browser", () => {
+  it("never marks an order paid on the shopper's word alone", async () => {
+    const o = (await order(shopper)).json, rz = `order_r${TAG}`, receipt = { razorpay_payment_id: `pay_r${TAG}`, razorpay_order_id: rz, razorpay_signature: "0".repeat(64) };
+    await sql`update bills set razorpay_order_id = ${rz} where id = ${o.id}`;
+    for (const c of [shopper, other]) expect((await c.req("POST", `/api/account/orders/${o.id}/verify`, receipt)).status).toBeGreaterThanOrEqual(400);
+    expect((await sql`select payment_status as s from bills where id = ${o.id}`)[0]!.s).toBe("unpaid");
+  });
+});
+
 describe("13 and 15. Storage and file uploads", () => {
   const send = (bytes: BlobPart, name: string, type: string, c = admin) => { const f = new FormData(); f.append("image", new Blob([bytes], { type }), name); return c.req("POST", `/api/admin/products/${productId}/image`, f); };
   it("refuses anything that isn't really a small image, whatever it claims to be", async () => {
@@ -241,8 +254,9 @@ describe("13 and 15. Storage and file uploads", () => {
     const r = await send(PNG, "../../evil.html", "text/html"); expect(r.json.image_key).toMatch(/^products\/[0-9a-f-]{36}\.png$/);
     const g = await anon.req("GET", `/media/${r.json.image_key}`); expect(g.status).toBe(200); expect(g.headers.get("content-type")).toBe("image/png"); expect(g.headers.get("x-content-type-options")).toBe("nosniff"); expect(g.headers.get("content-security-policy")).toContain("sandbox");
   });
-  it("lets nobody list or wander through the stored files", async () => {
+  it("lets nobody list or wander through the bucket", async () => {
     for (const p of ["/media/", "/media/products/", "/media/products/..%2f..%2fsecret", "/media/private/a.png", "/media/products/a.png"]) expect((await anon.req("GET", p)).status, p).toBe(404);
+    expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/"public"\s*:\s*true/);
   });
 });
 

@@ -10,7 +10,7 @@ import { Picture } from "../ui/Picture.tsx";
 import { Act, Head, Stats } from "./bits.tsx";
 import { allPages, readExcel, saveExcel } from "./excel.ts";
 
-interface P { id: number; sku: string; slug: string; name: string; category: string; art: string; hsn: string; description: string; specs: [string, string][]; price_paise: number; cost_paise: number | null; gst_rate: number; stock: number; low_stock_at: number; quote_only: boolean; published: boolean; image_key: string | null; model: ModelKind | "" }
+interface P { id: number; sku: string; slug: string; name: string; category: string; art: string; hsn: string; description: string; specs: [string, string][]; price_paise: number; mrp_paise: number | null; cost_paise: number | null; gst_rate: number; stock: number; low_stock_at: number; quote_only: boolean; published: boolean; image_key: string | null; model: ModelKind | "" }
 interface Sum { skus: number; units: number; value_paise: number; low: number; out: number; no_cost: number; quote_only: number }
 export interface Pick { id: number; sku: string; name: string; price_paise: number; stock: number; quote_only: boolean }
 
@@ -46,13 +46,13 @@ function StockDialog({ start, onClose, onDone }: { start?: Pick; onClose: () => 
 
 function ProductDialog({ p, onClose, onDone }: { p?: P; onClose: () => void; onDone: () => void }) {
   const cats = useApi<{ name: string }[]>("/admin/categories"), toast = useToast(), file = useRef<HTMLInputElement>(null);
-  const [f, setF] = useState({ name: p?.name ?? "", sku: p?.sku ?? "", category: p?.category ?? "", hsn: p?.hsn ?? "", price: toRupees(p?.price_paise), cost: toRupees(p?.cost_paise), gst: String(p?.gst_rate ?? 18), stock: "0", low: String(p?.low_stock_at ?? 10), description: p?.description ?? "", model: p?.model ?? "", specs: p?.specs.map(([k, v]) => `${k}: ${v}`).join("\n") ?? "" });
+  const [f, setF] = useState({ name: p?.name ?? "", sku: p?.sku ?? "", category: p?.category ?? "", hsn: p?.hsn ?? "", price: toRupees(p?.price_paise), mrp: toRupees(p?.mrp_paise), cost: toRupees(p?.cost_paise), gst: String(p?.gst_rate ?? 18), stock: "0", low: String(p?.low_stock_at ?? 10), description: p?.description ?? "", model: p?.model ?? "", specs: p?.specs.map(([k, v]) => `${k}: ${v}`).join("\n") ?? "" });
   const [quote, setQuote] = useState(p?.quote_only ?? false), [pub, setPub] = useState(p?.published ?? true), set = (k: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [k]: v }));
   return (
     <Dialog title={p ? "Edit product" : "Add a product"} wide onClose={onClose}>
       <Form action={p ? "Save product" : "Add product"} onCancel={onClose} onSubmit={async () => {
         const specs = f.specs.split("\n").filter((l) => l.trim()).map((l) => { const i = l.indexOf(":"); if (i < 1 || !l.slice(i + 1).trim()) throw new Error(`Write each specification as "Name: value". Check the line "${l.trim()}".`); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
-        const data = { name: f.name, sku: f.sku, category: f.category, hsn: f.hsn, description: f.description, specs, price_paise: toPaise(f.price), cost_paise: f.cost === "" ? null : toPaise(f.cost), gst_rate: Number(f.gst), low_stock_at: Number(f.low), quote_only: quote, published: pub, model: f.model };
+        const data = { name: f.name, sku: f.sku, category: f.category, hsn: f.hsn, description: f.description, specs, price_paise: toPaise(f.price), mrp_paise: f.mrp === "" ? null : toPaise(f.mrp), cost_paise: f.cost === "" ? null : toPaise(f.cost), gst_rate: Number(f.gst), low_stock_at: Number(f.low), quote_only: quote, published: pub, model: f.model };
         const id = p ? (await patch(`/admin/products/${p.id}`, data), p.id) : (await post<{ id: number }>("/admin/products", { ...data, stock: Number(f.stock) })).id;
         const img = file.current?.files?.[0];
         if (img) { const fd = new FormData(); fd.append("image", img); await call("POST", `/admin/products/${id}/image`, fd).catch((e: Error) => { onDone(); throw new Error(`The product is saved, but the image wasn't: ${e.message}`); }); }
@@ -61,7 +61,8 @@ function ProductDialog({ p, onClose, onDone }: { p?: P; onClose: () => void; onD
         <Input label="Name" value={f.name} onChange={set("name")} required maxLength={200} wide />
         <Input label="SKU" value={f.sku} onChange={set("sku")} required maxLength={60} />
         <Field label="Category" hint="Pick one or type a new one">{(id) => <><input id={id} list="cats" value={f.category} onChange={(e) => set("category")(e.target.value)} required maxLength={80} /><datalist id="cats">{cats.data?.map((c) => <option key={c.name} value={c.name} />)}</datalist></>}</Field>
-        <Input label="Selling price (₹)" type="number" step="0.01" min={0} value={f.price} onChange={set("price")} required hint="GST included" />
+        <Input label="Selling price (₹)" type="number" step="0.01" min={0} value={f.price} onChange={set("price")} required hint="What the customer pays. It includes GST once you have a GSTIN." />
+        <Input label="Printed price, MRP (₹)" type="number" step="0.01" min={0} value={f.mrp} onChange={set("mrp")} hint="Optional. Shown struck through when it's higher. Use only the real printed price." />
         <Input label="Purchase price (₹)" type="number" step="0.01" min={0} value={f.cost} onChange={set("cost")} hint="Without GST. Needed for profit figures." />
         <Input label="GST rate (%)" type="number" step="0.01" min={0} max={40} value={f.gst} onChange={set("gst")} required /><Input label="HSN code" value={f.hsn} onChange={set("hsn")} inputMode="numeric" maxLength={8} />
         {!p && <Input label="Opening stock" type="number" step={1} min={0} value={f.stock} onChange={set("stock")} required />}

@@ -1,12 +1,12 @@
-import { useReducedMotion } from "motion/react";
+import { useReducedMotion, type MotionValue } from "motion/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Source, Spot, View } from "../three/engine.ts";
 import { Gear } from "./Mark.tsx";
 
-interface Props { source: Source; name: string; still?: boolean; turn?: boolean; apart?: boolean; disc?: boolean; onFrame?: (spot: Spot) => void; /** Called once the model shows, or once it turns out it can't. */ onReady?: () => void; fallback?: ReactNode }
+interface Props { source: Source; name: string; still?: boolean; turn?: boolean; /** 0 is together, 1 is fully apart. Follows the scroll on the home page. */ apart?: MotionValue<number>; /** Extra turning, in radians, tied to the scroll. */ spin?: MotionValue<number>; disc?: boolean; onFrame?: (spot: Spot) => void; /** Called once the model shows, or once it turns out it can't. */ onReady?: () => void; fallback?: ReactNode }
 
 /** A floating 3D model. "still" draws it once, "turn" lets people drag it round, "disc" puts a plate under it. */
-export function Model3D({ source, name, still = false, turn = false, apart = false, disc = false, onFrame, onReady, fallback = <Gear still /> }: Props) {
+export function Model3D({ source, name, still = false, turn = false, apart, spin, disc = false, onFrame, onReady, fallback = <Gear still /> }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null), view = useRef<View | null>(null), calls = useRef({ onFrame, onReady }), from = useRef<{ x: number; y: number } | null>(null), [state, setState] = useState<"wait" | "ready" | "off">("wait"), calm = !!useReducedMotion();
   calls.current = { onFrame, onReady };
   useEffect(() => {
@@ -20,7 +20,8 @@ export function Model3D({ source, name, still = false, turn = false, apart = fal
     }).catch(() => { if (!gone) { setState("off"); calls.current.onReady?.(); } });
     return () => { gone = true; view.current?.destroy(); view.current = null; };
   }, [source, still, calm, disc]);
-  useEffect(() => { if (state === "ready") view.current?.explode(apart ? 1 : 0); }, [apart, state]);
+  useEffect(() => { if (state !== "ready" || !apart) return; view.current?.explode(apart.get()); return apart.on("change", (v) => view.current?.explode(v)); }, [apart, state]);
+  useEffect(() => { if (state !== "ready" || !spin) return; let was = spin.get(); return spin.on("change", (v) => { view.current?.turn(v - was, 0); was = v; }); }, [spin, state]);
   const drag = turn ? {
     tabIndex: 0,
     onPointerDown: (e: PointerEvent) => { from.current = { x: e.clientX, y: e.clientY }; (e.currentTarget as Element).setPointerCapture(e.pointerId); view.current?.hold(true); },

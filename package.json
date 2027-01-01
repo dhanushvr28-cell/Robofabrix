@@ -2,28 +2,32 @@
   "name": "robofabrix",
   "version": "1.0.0",
   "engines": {
-    "node": "22.x"
+    "node": ">=22.18"
   },
   "scripts": {
-    "dev": "vite build && node scripts/serve.ts",
+    "dev": "vite build && wrangler dev",
     "web": "vite",
     "build": "tsc && vite build",
+    "build:vercel": "npm run build && node scripts/build-vercel.ts",
     "migrate": "node scripts/migrate.ts",
     "create-admin": "node scripts/create-admin.ts",
     "seed": "node scripts/seed.ts",
     "test": "vitest run",
-    "vercel-build": "node scripts/vercel-build.ts"
+    "check-live": "node scripts/check-live.ts",
+    "deploy": "npm run check-live && npm run build && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.0",
     "@fontsource-variable/saira": "^6.0.0",
-    "@hono/node-server": "^2.2.0",
-    "@vercel/functions": "^4.0.8",
+    "@vercel/blob": "^3.0.1",
+    "@vercel/functions": "^4.0.9",
     "hono": "^5.0.6",
     "lucide-react": "^1.96.0",
     "motion": "^15.0.3",
+    "nodemailer": "^11.4.1",
     "occt-import-js": "^0.0.23",
     "postgres": "^4.4.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.5",
@@ -33,7 +37,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
@@ -41,8 +47,12 @@
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "overrides": {
+    "ws": "^8.23.4"
+  }
 }
